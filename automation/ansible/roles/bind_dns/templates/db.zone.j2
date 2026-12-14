@@ -21,3 +21,6 @@ $TTL {{ bind_zone_ttl }}
 {% for record in zone.cname_records | default([]) %}
 {{ record.name }} IN CNAME {{ record.target }}
 {% endfor %}
+{% for record in zone.ptr_records | default([]) %}
+{{ record.name }} IN PTR {{ record.target }}
+{% endfor %}

@@ -1,0 +1,42 @@
+---
+- name: Iniciar los servidores de VirtualCorp
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    servers:
+      - pve01
+      - websrv
+    pve_ssh_host: root@10.21.0.133
+    pve_ssh_key: "{{ lookup('env', 'HOME') }}/.ssh/vcorp_sysadmin"
+
+  tasks:
+    - name: Iniciar los servidores en orden
+      ansible.builtin.include_role:
+        name: start_vm
+      loop: "{{ servers }}"
+      loop_control:
+        loop_var: server
+      vars:
+        vm_name: "{{ server }}"
+        vboxmanage_bin: "{{ hostvars['localhost']['vboxmanage_bin'] }}"
+
+    - name: Esperar a que pve01 acepte conexiones SSH
+      ansible.builtin.command:
+        argv:
+          - ssh
+          - -o
+          - BatchMode=yes
+          - -o
+          - ConnectTimeout=5
+          - -J
+          - mikrotik0
+          - -i
+          - "{{ pve_ssh_key }}"
+          - "{{ pve_ssh_host }}"
+          - "true"
+      register: pve_ssh
+      until: pve_ssh.rc == 0
+      retries: 30
+      delay: 5
+      changed_when: false

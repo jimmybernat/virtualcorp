@@ -18,7 +18,7 @@ bind_forwarders:
   - 8.8.8.8
 
 bind_zone_ttl: 3600
-bind_zone_serial: 2026112601
+bind_zone_serial: 2026121301
 bind_soa_refresh: 3600
 bind_soa_retry: 900
 bind_soa_expire: 1209600

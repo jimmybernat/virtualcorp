@@ -1,0 +1,153 @@
+---
+- name: Diagnóstico de VirtualCorp
+  hosts: localhost:routeros:terraform_services
+  gather_facts: false
+  vars:
+    dhcp: "{{ hostvars[groups.kea_dhcp | first].ansible_host }}"
+    dns: "{{ hostvars[groups.bind_dns | first].ansible_host }}"
+    domain: "{{ hostvars[groups.bind_dns | first].bind_internal_domain }}"
+    web: 10.21.0.197
+    tunnel: vcorp-client
+
+  tasks:
+    - name: VirtualBox y conectividad local
+      when: inventory_hostname == 'localhost'
+      block:
+        - name: Consultar el estado de cada máquina sin publicar sus detalles
+          ansible.builtin.command:
+            argv: ["{{ vboxmanage_bin }}", showvminfo, "{{ item }}", --machinereadable]
+          loop: "{{ ['pve01', 'websrv'] + mikrotik_routers }}"
+          register: machines
+          no_log: true
+          changed_when: false
+          failed_when: false
+
+        - name: Comprobar la interfaz, la ruta y los cuatro destinos
+          ansible.builtin.command:
+            argv: "{{ item.args }}"
+          loop:
+            - { label: Interfaz VPN, args: [ip, link, show, dev, "{{ tunnel }}"] }
+            - { label: Ruta a websrv, args: [ip, route, get, "{{ web }}"], expect: "dev {{ tunnel }} " }
+            - { label: Gateway VPN, args: [ping, -c, '2', -W, '2', "{{ wireguard_server_address.split('/')[0] }}"] }
+            - { label: Gateway DMZ, args: [ping, -c, '2', -W, '2', 10.21.0.193] }
+            - { label: dhcp01, args: [ping, -c, '2', -W, '2', "{{ dhcp }}"] }
+            - { label: dns01, args: [ping, -c, '2', -W, '2', "{{ dns }}"] }
+          loop_control:
+            label: "{{ item.label }}"
+          register: network
+          changed_when: false
+          failed_when: false
+
+    - name: Resolución directa, inversa y externa desde localhost
+      when: inventory_hostname == 'localhost'
+      block:
+        - name: Consultar exclusivamente el servidor DNS del laboratorio
+          ansible.builtin.command:
+            argv: "{{ ['dig', '@' + dns, '+short', '+time=3', '+tries=1'] + item.query }}"
+          loop:
+            - { query: ["dns01.{{ domain }}.", A], expect: "{{ dns }}" }
+            - { query: ["websrv.{{ domain }}.", A], expect: "{{ web }}" }
+            - { query: [-x, "{{ dns }}"], expect: "dns01.{{ domain }}." }
+            - { query: [-x, "{{ web }}"], expect: "websrv.{{ hostvars[groups.bind_dns | first].bind_external_domain }}." }
+            - { query: [debian.org., A] }
+          register: answers
+          changed_when: false
+          failed_when: false
+
+    - name: RouterOS mediante network_cli
+      when: inventory_hostname in groups.routeros
+      block:
+        - name: Consultar conectividad y configuración RIP
+          community.routeros.command:
+            commands:
+              - ':put [/ping address={{ dhcp }} count=2]'
+              - ':put [/ping address={{ dns }} count=2]'
+              - /routing rip instance print terse
+              - /routing rip interface-template print terse
+          register: routing
+          changed_when: false
+
+        - name: Contar los relés habilitados que coinciden con el inventario
+          community.routeros.command:
+            commands:
+              - >-
+                :put [:len [/ip dhcp-relay find where name="{{ item.nombre }}"
+                and interface="{{ item.interfaz }}" and local-address={{ item.direccion_local }}
+                and dhcp-server={{ dhcp }} and disabled=no]]
+          loop: "{{ dhcp_relays }}"
+          register: relays
+          changed_when: false
+
+    - name: Servicios de los contenedores de Terraform
+      when: inventory_hostname in groups.terraform_services
+      vars:
+        ansible_pipelining: true
+        is_kea: "{{ inventory_hostname in groups.kea_dhcp }}"
+        kea_checks:
+          - { label: Servicio Kea, args: [systemctl, is-active, kea-dhcp4-server] }
+          - { label: UDP 67, args: [ss, -Hlun, sport, '=', ':67'], expect: ':67 ' }
+          - { label: Configuración Kea, args: [/usr/sbin/kea-dhcp4, -t, /etc/kea/kea-dhcp4.conf] }
+        bind_checks:
+          - { label: Servicio BIND, args: [systemctl, is-active, named, bind9] }
+          - { label: TCP 53, args: [ss, -Hltn, sport, '=', ':53'], expect: ':53 ' }
+          - { label: UDP 53, args: [ss, -Hlun, sport, '=', ':53'], expect: ':53 ' }
+          - { label: Configuración BIND, args: [/usr/bin/named-checkconf] }
+      block:
+        - name: Verificar acceso SSH al contenedor
+          ansible.builtin.command: /usr/bin/true
+          changed_when: false
+
+        - name: Consultar dirección IPv4, servicio, sockets y validez de configuración
+          ansible.builtin.command:
+            argv: "{{ item.args }}"
+          loop: "{{ address_check + (kea_checks if is_kea else bind_checks) }}"
+          vars:
+            address_check:
+              - { label: IPv4, args: [ip, -o, -4, addr, show], expect: "inet {{ ansible_host }}/26 " }
+          register: services
+          changed_when: false
+          failed_when: false
+          no_log: true
+
+    - name: Evaluar todas las pruebas sin publicar salidas sensibles
+      ansible.builtin.assert:
+        that: failures | trim == ''
+        fail_msg: "{{ inventory_hostname }} — {{ failures | trim }}"
+        success_msg: "{{ inventory_hostname }} — comprobaciones correctas"
+      vars:
+        labels: [ping a dhcp01, ping a dns01]
+        failures: |
+          {% for r in machines.results | default([]) if r is not skipped %}
+          {% if r.rc != 0 or 'VMState="running"' not in r.stdout_lines %}
+          {{ r.item }} no está en ejecución o no se pudo consultar.
+          {% endif %}
+          {% endfor %}
+          {% for r in network.results | default([]) + services.results | default([]) if r is not skipped %}
+          {% if r.rc != 0 or r.item.expect | default('') not in r.stdout %}
+          Falló {{ r.item.label }} ({{ r.item.expect | default('código ' ~ r.rc) }}).
+          {% endif %}
+          {% endfor %}
+          {% for r in answers.results | default([]) if r is not skipped %}
+          {% if r.rc != 0 or not (r.item.expect in r.stdout_lines if r.item.expect is defined
+             else r.stdout_lines | select('match', '^[0-9]+([.][0-9]+){3}$') | list | length > 0) %}
+          DNS {{ r.item.query }} esperaba {{ r.item.expect | default('una IPv4') }}.
+          {% endif %}
+          {% endfor %}
+          {% if inventory_hostname in groups.routeros %}
+          {% for label in labels %}
+          {% if routing.stdout_lines[loop.index0] | last | default('') | trim | int < 1 %}
+          Falló {{ label }}.
+          {% endif %}
+          {% endfor %}
+          {% if not routing.stdout_lines[2] | select('match', '^[0-9]+ +name=rip1 .*redistribute=.*connected') | list %}
+          Falta la instancia RIP activa rip1 con redistribución de redes conectadas.
+          {% endif %}
+          {% if not routing.stdout_lines[3] | select('match', '^[0-9]+ +instance=rip1 interfaces=.+') | list %}
+          No hay interfaces activas configuradas para rip1.
+          {% endif %}
+          {% for r in relays.results %}
+          {% if r.stdout_lines[0] | last | default('') | trim != '1' %}
+          Relé {{ r.item.nombre }} ausente, deshabilitado o incorrecto.
+          {% endif %}
+          {% endfor %}
+          {% endif %}

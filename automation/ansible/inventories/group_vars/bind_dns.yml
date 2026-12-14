@@ -78,3 +78,25 @@ bind_zones:
     admin: hostmaster.jq-virtualcorp.lan.
     a_records:
       - { name: printer, address: "10.21.3.10" }
+
+  - name: 21.10.in-addr.arpa
+    filename: db.10.21.rev
+    primary_ns: dns01.jq-virtualcorp.lan.
+    admin: hostmaster.jq-virtualcorp.lan.
+    ptr_records:
+      - { name: "10.0", target: printer.planta00.jq-virtualcorp.lan. }
+      - { name: "133.0", target: pve01.jq-virtualcorp.lan. }
+      - { name: "134.0", target: dbsrv.jq-virtualcorp.lan. }
+      - { name: "135.0", target: infosrv.jq-virtualcorp.lan. }
+      - { name: "136.0", target: dhcp01.jq-virtualcorp.lan. }
+      - { name: "137.0", target: dns01.jq-virtualcorp.lan. }
+      - { name: "197.0", target: websrv.jq-virtualcorp.com. }
+      - { name: "10.1", target: prj1-web.planta01.jq-virtualcorp.lan. }
+      - { name: "11.1", target: prj1-data.planta01.jq-virtualcorp.lan. }
+      - { name: "12.1", target: prj2-web.planta01.jq-virtualcorp.lan. }
+      - { name: "13.1", target: prj2-data.planta01.jq-virtualcorp.lan. }
+      - { name: "20.1", target: printer.planta01.jq-virtualcorp.lan. }
+      - { name: "10.2", target: prj3-web.planta02.jq-virtualcorp.lan. }
+      - { name: "11.2", target: prj3-data.planta02.jq-virtualcorp.lan. }
+      - { name: "20.2", target: printer.planta02.jq-virtualcorp.lan. }
+      - { name: "10.3", target: printer.planta03.jq-virtualcorp.lan. }

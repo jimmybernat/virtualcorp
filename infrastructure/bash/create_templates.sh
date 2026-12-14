@@ -24,6 +24,7 @@ POSTINSTALL_TEMPLATE="${PRESEED_DIR}/debian-postinstall.sh"
 BUILD_DIR="${ARTIFACTS_DIR}/build/templates"
 VM_BASE_DIR="${ARTIFACTS_DIR}/vms/templates"
 TEMPLATE_PASSWORD_FILE="${BUILD_DIR}/sysadmin-password"
+DESKTOP_PASSWORD_FILE="${BUILD_DIR}/sysadmin-desktop-password"
 check_requirements() {
     log_info "Comprobando requisitos para crear los templates..."
 
@@ -102,7 +103,8 @@ download_debian_iso() {
     log_ok "ISO de Debian descargada y verificada correctamente"
 }
 render_postinstall() {
-    local rendered_postinstall="${BUILD_DIR}/debian-postinstall.sh"
+    local preseed_file="$1"
+    local rendered_postinstall="${BUILD_DIR}/${preseed_file##*/}.postinstall.sh"
     local auditor_public_key
     local sysadmin_public_key
     local line
@@ -121,6 +123,11 @@ render_postinstall() {
                 ;;
             "__SYSADMIN_PUBLIC_KEY__")
                 printf '%s\n' "${sysadmin_public_key}" >> "${rendered_postinstall}"
+                ;;
+            "in-target passwd -l sysadmin")
+                if [[ "${preseed_file}" != "${DESKTOP_PRESEED}" ]]; then
+                    printf '%s\n' "${line}" >> "${rendered_postinstall}"
+                fi
                 ;;
             *)
                 printf '%s\n' "${line}" >> "${rendered_postinstall}"
@@ -217,9 +224,29 @@ prepare_password_file() {
 
     log_ok "Contraseña temporal generada fuera del repositorio"
 }
+
+prepare_desktop_password_file() {
+    local password password_repeat
+
+    read -r -s -p "Contraseña para sysadmin en los escritorios: " password
+    printf '\n'
+    read -r -s -p "Repite la contraseña: " password_repeat
+    printf '\n'
+
+    if [[ -z "${password}" || "${password}" != "${password_repeat}" ]]; then
+        log_err "Las contraseñas están vacías o no coinciden"
+        return 1
+    fi
+
+    mkdir -p "${BUILD_DIR}"
+    (umask 077; printf '%s\n' "${password}" > "${DESKTOP_PASSWORD_FILE}")
+    unset password password_repeat
+}
+
 install_template() {
     local vm_name="$1"
     local preseed_file="$2"
+    local password_file="${3:-${TEMPLATE_PASSWORD_FILE}}"
     local install_marker="${BUILD_DIR}/${vm_name}.install-started"
     local auxiliary_path="${BUILD_DIR}/${vm_name}"
 
@@ -234,13 +261,14 @@ install_template() {
     fi
 
     mkdir -p "${auxiliary_path}"
+    render_postinstall "${preseed_file}" || return 1
 
     log_info "Preparando la instalación desatendida de ${vm_name}..."
 
     "${VBOXMANAGE_BIN}" unattended install "${vm_name}" \
         --iso="${DEBIAN_ISO_PATH}" \
         --user="sysadmin" \
-        --user-password-file="${TEMPLATE_PASSWORD_FILE}" \
+        --user-password-file="${password_file}" \
         --full-user-name="VirtualCorp Sysadmin" \
         --locale="es_ES" \
         --language="es" \
@@ -350,10 +378,37 @@ finalize_template() {
 
     log_ok "Plantilla ${vm_name} sellada y preparada para clones enlazados"
 }
+
+if [[ "${1:-}" == "--desktop-only" ]]; then
+    check_requirements
+    download_debian_iso
+    prepare_desktop_password_file
+
+    create_template_vm \
+        "${DESKTOP_TEMPLATE_NAME}" \
+        "${DESKTOP_MEMORY_MB}" \
+        128 \
+        "${DESKTOP_SSH_PORT}"
+
+    install_template \
+        "${DESKTOP_TEMPLATE_NAME}" \
+        "${DESKTOP_PRESEED}" \
+        "${DESKTOP_PASSWORD_FILE}"
+
+    finalize_template \
+        "${DESKTOP_TEMPLATE_NAME}" \
+        "${DESKTOP_SSH_PORT}" \
+        "Debian Desktop 13 LXQt limpio y sellado"
+
+    rm -f "${DESKTOP_PASSWORD_FILE}"
+    log_ok "Plantilla Debian Desktop creada correctamente"
+    exit 0
+fi
+
 check_requirements
 download_debian_iso
-render_postinstall
 prepare_password_file
+prepare_desktop_password_file
 
 create_template_vm \
     "${SERVER_TEMPLATE_NAME}" \
@@ -373,7 +428,8 @@ install_template \
 
 install_template \
     "${DESKTOP_TEMPLATE_NAME}" \
-    "${DESKTOP_PRESEED}"
+    "${DESKTOP_PRESEED}" \
+    "${DESKTOP_PASSWORD_FILE}"
 finalize_template \
     "${SERVER_TEMPLATE_NAME}" \
     "${SERVER_SSH_PORT}" \
@@ -384,5 +440,5 @@ finalize_template \
     "${DESKTOP_SSH_PORT}" \
     "Debian Desktop 13 LXQt limpio y sellado"
 
-rm -f "${TEMPLATE_PASSWORD_FILE}"
+rm -f "${TEMPLATE_PASSWORD_FILE}" "${DESKTOP_PASSWORD_FILE}"
 log_ok "Plantillas Debian creadas y preparadas correctamente"

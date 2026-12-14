@@ -9,6 +9,12 @@ SERVER_TEMPLATE="${DEBIAN_SERVER_TEMPLATE_NAME:-debian-server-template}"
 DESKTOP_TEMPLATE="${DEBIAN_DESKTOP_TEMPLATE_NAME:-debian-desktop-template}"
 
 EQUIPMENT_VM_DIR="${ARTIFACTS_DIR}/vms/equipment"
+DEPLOY_MODE="${1:-all}"
+
+if [[ "${DEPLOY_MODE}" != "all" && "${DEPLOY_MODE}" != "--desktops-only" ]]; then
+    log_err "Modo desconocido: ${DEPLOY_MODE}"
+    exit 1
+fi
 
 declare -a EQUIPMENT=(
     # Servidores principales
@@ -151,6 +157,11 @@ mkdir -p "${EQUIPMENT_VM_DIR}"
 
 for entry in "${EQUIPMENT[@]}"; do
     IFS='|' read -r name type network <<< "${entry}"
+
+    if [[ "${DEPLOY_MODE}" == "--desktops-only" && "${type}" != "desktop" ]]; then
+        continue
+    fi
+
     create_linked_clone "${name}" "${type}" "${network}"
 done
 

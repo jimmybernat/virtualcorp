@@ -64,3 +64,9 @@ deploy_dhcp:
 	cd "$(ANSIBLE_DIR)" && ansible-playbook playbooks/configure_dhcp_dns.yml
 # DNS comparte el proyecto Terraform y el playbook con DHCP.
 deploy_dns: deploy_dhcp
+
+create_desktop_template:
+	"$(BASH_DIR)/create_templates.sh" --desktop-only
+
+deploy_desktops:
+	"$(BASH_DIR)/deploy_equipment.sh" --desktops-only

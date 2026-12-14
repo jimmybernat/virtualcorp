@@ -1,0 +1,46 @@
+---
+- name: Levantar la VPN WireGuard de VirtualCorp
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    wireguard_interface: vcorp-client
+    wireguard_service: wg-quick@vcorp-client.service
+    wireguard_server_ip: 10.21.10.1
+
+  tasks:
+    - name: Comprobar si la interfaz WireGuard ya existe
+      ansible.builtin.command:
+        argv:
+          - ip
+          - link
+          - show
+          - dev
+          - "{{ wireguard_interface }}"
+      register: wireguard_status
+      changed_when: false
+      failed_when: false
+
+    - name: Levantar la VPN mediante systemd
+      ansible.builtin.command:
+        argv:
+          - sudo
+          - -n
+          - /usr/bin/systemctl
+          - start
+          - "{{ wireguard_service }}"
+      when: wireguard_status.rc != 0
+      changed_when: true
+
+    - name: Esperar a que responda el servidor WireGuard
+      ansible.builtin.command:
+        argv:
+          - ping
+          - -c
+          - "3"
+          - "{{ wireguard_server_ip }}"
+      register: wireguard_ping
+      until: wireguard_ping.rc == 0
+      retries: 12
+      delay: 5
+      changed_when: false

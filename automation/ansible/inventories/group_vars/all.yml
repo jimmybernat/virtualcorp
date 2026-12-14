@@ -25,6 +25,7 @@ wireguard_client_config_file: "{{ wireguard_artifacts_dir }}/vcorp-client.conf"
 wireguard_authorized_networks:
   - 10.21.0.0/25
   - 10.21.0.128/26
+  - 10.21.0.192/27
   - 10.21.1.0/24
   - 10.21.2.0/24
   - 10.21.3.0/25
